@@ -1,3 +1,8 @@
+__import__('pysqlite3')
+import sys
+sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
+
+
 import time
 import traceback
 from fastapi import FastAPI, HTTPException
@@ -7,9 +12,6 @@ from rag_chain import build_rag_chain
 from edgar_fetcher import extract_ticker_from_text
 from rag_chain import build_retriever
 
-__import__('pysqlite3')
-import sys
-sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
 
 app = FastAPI(
     title="Finance RAG API",
