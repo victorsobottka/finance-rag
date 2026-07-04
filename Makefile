@@ -12,7 +12,7 @@ test:
 	pytest tests/ -v
 
 lint:
-	ruff check .
+	ruff check . --select E,W,F --ignore E501,E402
 
 run:
 	python app.py

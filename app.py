@@ -1,9 +1,11 @@
 # app.py — Gradio UI for Hugging Face Spaces
+# conda activate finance-rag
+
 __import__('pysqlite3')
 import sys
 sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
-import traceback
 
+import traceback
 import gradio as gr
 from dotenv import load_dotenv
 load_dotenv()
@@ -11,11 +13,10 @@ load_dotenv()
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import TextLoader
-from rag_chain import build_rag_chain
-from edgar_fetcher import fetch_and_save, extract_ticker_from_text
+from rag_chain import build_rag_chain, build_retriever, get_langfuse_handler
+from edgar_fetcher import fetch_and_save, extract_ticker_from_text, get_latest_filing_date
 from ingest import chunk_documents
-from rag_chain import get_langfuse_handler
-from rag_chain import build_retriever
+
 
 # =============================================================================
 # GLOBALS — loaded once on startup
@@ -33,24 +34,31 @@ vectorstore = Chroma(
 
 
 # =============================================================================
-# CACHE UTILS
+# CACHE + FRESHNESS — fetch, index, and auto-refresh stale filings
 # =============================================================================
 
-def is_ticker_indexed(ticker: str) -> bool:
-    try:
-        results = vectorstore.get(where={"ticker": ticker.upper()}, limit=1)
-        return len(results["ids"]) > 0
-    except Exception:
-        return False
-
-
 def ensure_ticker_indexed(ticker: str) -> None:
+    """
+    Ensure a ticker's LATEST 10-K is indexed in ChromaDB.
+    Auto-refreshes if SEC has a newer filing than what we have cached.
+    """
     ticker = ticker.upper()
-    if is_ticker_indexed(ticker):
-        print(f"{ticker} already indexed")
-        return
+    latest_date = get_latest_filing_date(ticker, form_type="10-K")
 
-    print(f"Fetching {ticker} from SEC EDGAR...")
+    # Check what we already have indexed
+    existing = vectorstore.get(where={"ticker": ticker}, limit=1)
+
+    if existing["ids"]:
+        indexed_date = existing["metadatas"][0].get("filing_date")
+        if indexed_date == latest_date:
+            print(f"{ticker} already indexed with latest filing ({latest_date})")
+            return
+        # SEC has a newer filing — remove stale chunks before re-indexing
+        print(f"{ticker} filing outdated ({indexed_date} -> {latest_date}), refreshing...")
+        vectorstore.delete(where={"ticker": ticker})
+
+    # Fetch and index the latest filing
+    print(f"Fetching {ticker} 10-K from SEC EDGAR...")
     path = fetch_and_save(ticker, form_type="10-K")
 
     loader = TextLoader(path, encoding="utf-8")
@@ -59,10 +67,11 @@ def ensure_ticker_indexed(ticker: str) -> None:
         doc.metadata["source"] = ticker
         doc.metadata["ticker"] = ticker
         doc.metadata["doc_type"] = "10-K"
+        doc.metadata["filing_date"] = latest_date
 
     chunks = chunk_documents(docs)
     vectorstore.add_documents(chunks)
-    print(f"{ticker} indexed — {len(chunks)} chunks added")
+    print(f"{ticker} indexed — {len(chunks)} chunks ({latest_date})")
 
 
 # =============================================================================
@@ -75,14 +84,13 @@ print("Ready.")
 
 
 # =============================================================================
-# ANSWER FUNCTION — no ticker parameter needed
+# HISTORY HELPER
 # =============================================================================
 
 def get_content_string(msg) -> str:
     """Safely extract text content from a Gradio history message."""
     if isinstance(msg, dict):
         content = msg.get("content", "")
-        # In Gradio 6, content can be a list of content blocks
         if isinstance(content, list):
             return " ".join(
                 item.get("text", "") if isinstance(item, dict) else str(item)
@@ -92,16 +100,22 @@ def get_content_string(msg) -> str:
     return str(msg)
 
 
+# =============================================================================
+# ANSWER FUNCTION
+# =============================================================================
+
 def answer(message: str, history: list) -> str:
     if not message.strip():
         return "Please ask a question about a company's financial filing."
 
     try:
+        # Detect company from current message
         detected = extract_ticker_from_text(message)
 
         if detected:
             ticker = detected
         else:
+            # Look back through history for the last detected ticker
             ticker = None
             for past_msg in reversed(history):
                 content = get_content_string(past_msg)
@@ -117,22 +131,27 @@ def answer(message: str, history: list) -> str:
                 "for example: 'What was Apple's gross margin?' or 'Tell me about NVDA.'"
             )
 
+        # Ensure latest filing is indexed (auto-refreshes if stale)
         ensure_ticker_indexed(ticker)
 
         retriever = build_retriever(vectorstore, ticker=ticker)
         chain = build_rag_chain(vectorstore, retriever=retriever)
+
         handler = get_langfuse_handler()
         config = {"callbacks": [handler]} if handler else {}
         response = chain.invoke(message, config=config)
+
         return f"[{ticker}] {response}"
 
+    except ValueError:
+        return f"Could not find SEC filings for '{ticker}'. Please check the ticker."
     except Exception as e:
         traceback.print_exc()
         return f"Error: {str(e)}"
 
 
 # =============================================================================
-# GRADIO UI — no additional_inputs
+# GRADIO UI
 # =============================================================================
 
 demo = gr.ChatInterface(
@@ -141,7 +160,7 @@ demo = gr.ChatInterface(
     description=(
         "Ask questions about any US public company's latest 10-K filing. "
         "Just mention the company name — no ticker needed. "
-        "Try: 'What was Apple's gross margin?' or 'Tell me about Nvidia's revenue.'"
+        "Data pulled live from SEC EDGAR and auto-refreshed when new filings appear."
     ),
     examples=[
         ["What was Apple's gross margin percentage?"],
@@ -149,6 +168,7 @@ demo = gr.ChatInterface(
         ["What are Microsoft's key risk factors?"],
         ["What is Google's cash position?"],
     ],
+    type="messages",
 )
 
 if __name__ == "__main__":
