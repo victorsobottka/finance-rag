@@ -54,7 +54,7 @@ def get_langfuse_handler():
 # =============================================================================
 
 def build_compressed_retriever(vectorstore):
-    llm = ChatGroq(model="llama-3.1-8b-instant", temperature=0)
+    llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0)
     compressor = LLMChainExtractor.from_llm(llm)
     base_retriever = build_retriever(vectorstore)
     return ContextualCompressionRetriever(
@@ -117,7 +117,7 @@ def rewrite_query(question: str) -> str:
 def build_rag_chain(vectorstore, retriever=None):
     if retriever is None:
         retriever = build_retriever(vectorstore)
-    llm = ChatGroq(model="llama-3.1-8b-instant", temperature=0)
+    llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0)
     chain = (
         {
             "context": retriever | format_docs,
