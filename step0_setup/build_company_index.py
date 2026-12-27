@@ -4,6 +4,7 @@
 
 import requests
 import json
+from pathlib import Path
 
 HEADERS = {"User-Agent": "finance-rag victorsobottka@gmail.com"}
 
@@ -31,7 +32,7 @@ def build_index():
         "name_to_ticker": name_to_ticker
     }
 
-    with open("company_index.json", "w") as f:
+    with open(Path(__file__).parent / "company_index.json", "w") as f:
         json.dump(index, f)
 
     print(f"Saved {len(ticker_to_cik)} companies to company_index.json")

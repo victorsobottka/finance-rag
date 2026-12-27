@@ -1,12 +1,12 @@
 setup:
-	conda env create -f environment.yml
+	conda env create -f step0_setup/environment.yml
 	conda activate finance-rag
 
 ingest:
-	python ingest.py
+	python -m step2_index.ingest
 
 embed:
-	python vectorstore.py
+	python -m step2_index.vectorstore
 
 test:
 	pytest tests/ -v

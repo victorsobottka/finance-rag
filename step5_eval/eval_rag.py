@@ -14,9 +14,8 @@ load_dotenv()
 from openai import AsyncOpenAI
 from ragas.llms import llm_factory
 from ragas.metrics.collections import Faithfulness, ContextPrecision
-from vectorstore import load_vectorstore
-from rag_chain import build_rag_chain
-from rag_chain import build_retriever
+from step2_index.vectorstore import load_vectorstore
+from step3_rag.rag_chain import build_rag_chain, build_retriever
 
 # =============================================================================
 # RAGAS EVALUATOR — Groq via OpenAI-compatible async client
@@ -26,7 +25,7 @@ groq_client = AsyncOpenAI(
     base_url="https://api.groq.com/openai/v1"
 )
 ragas_llm = llm_factory(
-    "llama-3.1-8b-instant",
+    "qwen/qwen3.8-27b",
     provider="openai",
     client=groq_client
 )
@@ -110,7 +109,7 @@ async def run_eval_async():
         print(f"   Context Precision: {row['context_precision']}")
 
     # Save results
-    with open("eval_results.json", "w") as f:
+    with open(Path(__file__).parent / "eval_results.json", "w") as f:
         json.dump(results, f, indent=2)
     print("\nSaved to eval_results.json")
 

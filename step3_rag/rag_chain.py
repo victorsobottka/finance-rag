@@ -1,6 +1,7 @@
 # rag_chain.py
 # Complete RAG chain — retrieval + generation
 # conda activate finance-rag
+# Test from the project root: python -m step3_rag.rag_chain
 
 __import__('pysqlite3')
 
@@ -12,7 +13,7 @@ sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
 
 import os
 
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
@@ -50,11 +51,39 @@ def get_langfuse_handler():
 
 
 # =============================================================================
+# LLM — free models on OpenRouter
+# =============================================================================
+
+# Tried in this order: if one is busy or down, OpenRouter moves to the next.
+# Keep only ":free" models here, so no request is ever charged.
+FREE_MODELS = [
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "google/gemma-4-26b-a4b-it:free",
+]
+
+def build_llm():
+    return ChatOpenAI(
+        model=FREE_MODELS[0],
+        api_key=os.environ["OPENROUTER_API_KEY"],
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0,
+        timeout=60,
+        max_retries=2,  # failed attempts also count toward the daily free limit
+        extra_body={
+            "models": FREE_MODELS[1:],
+            # "Thinking" off: answers take seconds instead of up to minutes
+            "reasoning": {"enabled": False},
+        },
+    )
+
+
+# =============================================================================
 # RETRIEVAL
 # =============================================================================
 
 def build_compressed_retriever(vectorstore):
-    llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0)
+    llm = build_llm()
     compressor = LLMChainExtractor.from_llm(llm)
     base_retriever = build_retriever(vectorstore)
     return ContextualCompressionRetriever(
@@ -74,6 +103,7 @@ Answer using ONLY the provided context from financial documents.
 STRICT RULES:
 - Never calculate or derive figures — only report numbers explicitly stated in the context
 - If you cannot find the exact figure asked for, say "The exact figure is not in the retrieved context"
+- If the question does not ask for a figure (risks, strategy, business), summarize what the context says about it
 - Always cite the source: [Source N — TICKER 10-K]
 - Net income and profit are the same — look for "net income" in the context
 - Be precise — never approximate or infer
@@ -117,7 +147,7 @@ def rewrite_query(question: str) -> str:
 def build_rag_chain(vectorstore, retriever=None):
     if retriever is None:
         retriever = build_retriever(vectorstore)
-    llm = ChatGroq(model="qwen/qwen3.8-27b", temperature=0)
+    llm = build_llm()
     chain = (
         {
             "context": retriever | format_docs,
@@ -134,7 +164,7 @@ def build_rag_chain(vectorstore, retriever=None):
 # =============================================================================
 
 if __name__ == "__main__":
-    from vectorstore import load_vectorstore
+    from step2_index.vectorstore import load_vectorstore
 
     print("Loading vectorstore...")
     vs = load_vectorstore()

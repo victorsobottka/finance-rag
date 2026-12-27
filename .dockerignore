@@ -1,6 +1,6 @@
 .env
-__pycache__/
-*.pyc
+**/__pycache__/
+**/*.pyc
 .git/
 .ruff_cache/
 tests/__pycache__/

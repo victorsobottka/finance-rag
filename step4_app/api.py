@@ -7,10 +7,9 @@ import time
 import traceback
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from vectorstore import load_vectorstore
-from rag_chain import build_rag_chain
-from edgar_fetcher import extract_ticker_from_text
-from rag_chain import build_retriever
+from step1_fetch.edgar_fetcher import extract_ticker_from_text
+from step2_index.vectorstore import load_vectorstore
+from step3_rag.rag_chain import build_rag_chain, build_retriever
 
 
 app = FastAPI(
@@ -64,4 +63,4 @@ async def query(request: QueryRequest):
 async def health():
     return {"status": "ok", "version": "1.0"}
 
-# Run: uvicorn api:app --reload --port 8000
+# Run from the project root: uvicorn step4_app.api:app --reload --port 8000

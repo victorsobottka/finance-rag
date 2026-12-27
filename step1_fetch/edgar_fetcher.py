@@ -12,7 +12,9 @@ HEADERS = {"User-Agent": "finance-rag victorsobottka@gmail.com"}
 # COMPANY INDEX — loaded once from company_index.json
 # =============================================================================
 
-with open("company_index.json", "r") as f:
+INDEX_PATH = Path(__file__).parent.parent / "step0_setup" / "company_index.json"
+
+with open(INDEX_PATH, "r") as f:
     _INDEX = json.load(f)
 
 TICKER_TO_CIK = _INDEX["ticker_to_cik"]      # {"AAPL": "0000320193", ...}
