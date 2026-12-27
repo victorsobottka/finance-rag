@@ -11,11 +11,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from openai import RateLimitError
-from langchain_huggingface import HuggingFaceEmbeddings
-from langchain_chroma import Chroma
-from langchain_community.document_loaders import TextLoader
-from step1_fetch.edgar_fetcher import fetch_and_save, extract_ticker_from_text, get_latest_filing_date
-from step2_index.ingest import chunk_documents
+from step1_fetch.edgar_fetcher import extract_ticker_from_text
+from step2_index.indexer import ensure_ticker_indexed
+from step2_index.vectorstore import load_vectorstore
 from step3_rag.rag_chain import build_rag_chain, build_retriever, get_langfuse_handler
 
 
@@ -23,56 +21,7 @@ from step3_rag.rag_chain import build_rag_chain, build_retriever, get_langfuse_h
 # GLOBALS — loaded once on startup
 # =============================================================================
 
-embeddings = HuggingFaceEmbeddings(
-    model_name="sentence-transformers/all-MiniLM-L6-v2"
-)
-
-vectorstore = Chroma(
-    persist_directory="./chroma_db",
-    embedding_function=embeddings,
-    collection_name="finance_docs"
-)
-
-
-# =============================================================================
-# CACHE + FRESHNESS — fetch, index, and auto-refresh stale filings
-# =============================================================================
-
-def ensure_ticker_indexed(ticker: str) -> None:
-    """
-    Ensure a ticker's LATEST 10-K is indexed in ChromaDB.
-    Auto-refreshes if SEC has a newer filing than what we have cached.
-    """
-    ticker = ticker.upper()
-    latest_date = get_latest_filing_date(ticker, form_type="10-K")
-
-    # Check what we already have indexed
-    existing = vectorstore.get(where={"ticker": ticker}, limit=1)
-
-    if existing["ids"]:
-        indexed_date = existing["metadatas"][0].get("filing_date")
-        if indexed_date == latest_date:
-            print(f"{ticker} already indexed with latest filing ({latest_date})")
-            return
-        # SEC has a newer filing — remove stale chunks before re-indexing
-        print(f"{ticker} filing outdated ({indexed_date} -> {latest_date}), refreshing...")
-        vectorstore.delete(where={"ticker": ticker})
-
-    # Fetch and index the latest filing
-    print(f"Fetching {ticker} 10-K from SEC EDGAR...")
-    path = fetch_and_save(ticker, form_type="10-K")
-
-    loader = TextLoader(path, encoding="utf-8")
-    docs = loader.load()
-    for doc in docs:
-        doc.metadata["source"] = ticker
-        doc.metadata["ticker"] = ticker
-        doc.metadata["doc_type"] = "10-K"
-        doc.metadata["filing_date"] = latest_date
-
-    chunks = chunk_documents(docs)
-    vectorstore.add_documents(chunks)
-    print(f"{ticker} indexed — {len(chunks)} chunks ({latest_date})")
+vectorstore = load_vectorstore()
 
 
 # =============================================================================
@@ -80,7 +29,7 @@ def ensure_ticker_indexed(ticker: str) -> None:
 # =============================================================================
 
 print("Loading RAG system...")
-ensure_ticker_indexed("AAPL")
+ensure_ticker_indexed(vectorstore, "AAPL")
 print("Ready.")
 
 
@@ -134,9 +83,9 @@ def answer(message: str, history: list) -> str:
 
         # Ensure latest filing is indexed (auto-refreshes if stale)
         try:
-            ensure_ticker_indexed(ticker)
+            ensure_ticker_indexed(vectorstore, ticker)
         except ValueError:
-            return f"Could not find SEC filings for '{ticker}'. Please check the ticker."
+            return f"Could not find an annual report (10-K or 20-F) for '{ticker}'. Please check the ticker."
 
         retriever = build_retriever(vectorstore, ticker=ticker)
         chain = build_rag_chain(vectorstore, retriever=retriever)
@@ -166,7 +115,7 @@ demo = gr.ChatInterface(
     fn=answer,
     title="Finance RAG — SEC Filing Q&A",
     description=(
-        "Ask questions about any US public company's latest 10-K filing. "
+        "Ask questions about the latest annual report (10-K or 20-F) of any company listed in the US. "
         "Just mention the company name — no ticker needed. "
         "Data pulled live from SEC EDGAR and auto-refreshed when new filings appear."
     ),

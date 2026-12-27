@@ -1,18 +1,17 @@
 # ingest.py — cleaned up version
 # load_pdf() removed — edgar_fetcher.py handles all data loading now
-# chunk_documents() is used by step4_app/gradio_app.py
+# chunk_documents() is used by step2_index/indexer.py
 
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 def chunk_documents(docs: list) -> list:
     """
-    Split documents into finance-optimised chunks.
-    400 tokens with 80 overlap — preserves numerical context.
-    Called from step4_app/gradio_app.py after edgar_fetcher saves the filing text.
+    Split documents into chunks of up to 1500 characters with 300 of overlap,
+    large enough to keep table rows together with their headings.
     """
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=500,
-        chunk_overlap=100,
+        chunk_size=1500,
+        chunk_overlap=300,
         separators=["\n\n", "\n", ". ", " ", ""],
         length_function=len
     )

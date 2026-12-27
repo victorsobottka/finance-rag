@@ -3,6 +3,9 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from langchain_openai import OpenAIEmbeddings
 
+# Change this name whenever chunking or embeddings change, so old chunks are not reused
+COLLECTION = "finance_docs_v2"
+
 def build_vectorstore(chunks: list, embeddings=None, use_openai=False):
     """
     Build and persist a ChromaDB vector store.
@@ -30,7 +33,7 @@ def build_vectorstore(chunks: list, embeddings=None, use_openai=False):
         documents=chunks,
         embedding=embeddings,
         persist_directory="./chroma_db",
-        collection_name="finance_docs"
+        collection_name=COLLECTION
     )
     print(f"Stored {len(chunks)} chunks in ChromaDB")
     return vectorstore
@@ -43,5 +46,5 @@ def load_vectorstore(use_openai=False):
     return Chroma(
         persist_directory="./chroma_db",
         embedding_function=embeddings,
-        collection_name="finance_docs"
+        collection_name=COLLECTION
     )

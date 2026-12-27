@@ -18,7 +18,16 @@ with open(INDEX_PATH, "r") as f:
     _INDEX = json.load(f)
 
 TICKER_TO_CIK = _INDEX["ticker_to_cik"]      # {"AAPL": "0000320193", ...}
-NAME_TO_TICKER = _INDEX["name_to_ticker"]    # {"apple inc": "AAPL", ...}
+
+# SEC lists a company's main ticker first (SNY before SNYNF, JPM before its preferred
+# shares), so point every company name at the first ticker of that company.
+_MAIN_TICKER = {}
+for _ticker, _cik in TICKER_TO_CIK.items():
+    _MAIN_TICKER.setdefault(_cik, _ticker)
+NAME_TO_TICKER = {                                     # {"apple inc": "AAPL", ...}
+    name: _MAIN_TICKER[TICKER_TO_CIK[ticker]]
+    for name, ticker in _INDEX["name_to_ticker"].items()
+}
 
 
 # =============================================================================
@@ -89,61 +98,59 @@ def extract_ticker_from_text(text: str) -> str | None:
 
 
 # =============================================================================
-# FILING DATE — used for auto-refresh
+# LATEST ANNUAL REPORT — used for auto-refresh
 # =============================================================================
 
-def get_latest_filing_date(ticker: str, form_type: str = "10-K") -> str:
-    """Return the filing date of the most recent form for a ticker."""
+# US companies file a 10-K. Foreign companies listed in the US (like Sanofi) file a 20-F.
+ANNUAL_FORMS = ("10-K", "20-F")
+
+
+def get_latest_annual_filing(ticker: str) -> dict:
+    """Return the form, filing date and URL of the most recent annual report."""
     cik = get_cik(ticker)
     url = f"https://data.sec.gov/submissions/CIK{cik}.json"
     data = requests.get(url, headers=HEADERS).json()
     filings = data["filings"]["recent"]
-    for i, form in enumerate(filings["form"]):
-        if form == form_type:
-            return filings["filingDate"][i]
-    return None
+
+    for i, form in enumerate(filings["form"]):  # newest first
+        if form in ANNUAL_FORMS:
+            accession = filings["accessionNumber"][i].replace("-", "")
+            doc_name = filings["primaryDocument"][i]
+            return {
+                "form": form,
+                "date": filings["filingDate"][i],
+                "url": f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}/{doc_name}",
+            }
+
+    raise ValueError(f"No annual report (10-K or 20-F) found for {ticker}")
 
 
 # =============================================================================
 # FETCH + SAVE — table-aware HTML extraction
 # =============================================================================
 
-def fetch_and_save(ticker: str, form_type: str = "10-K") -> str:
+def fetch_and_save(ticker: str, filing: dict) -> str:
     """
-    Fetch the latest filing from SEC EDGAR, convert tables to readable rows,
+    Download a filing from SEC EDGAR, convert tables to readable rows,
     strip remaining HTML, and save as clean text in data/.
     """
-    cik = get_cik(ticker)
-    url = f"https://data.sec.gov/submissions/CIK{cik}.json"
-    data = requests.get(url, headers=HEADERS).json()
-    filings = data["filings"]["recent"]
+    resp = requests.get(filing["url"], headers=HEADERS)
+    resp.raise_for_status()  # never index an SEC error page as if it were a filing
+    soup = BeautifulSoup(resp.text, "html.parser")
 
-    for i, form in enumerate(filings["form"]):
-        if form == form_type:
-            accession = filings["accessionNumber"][i].replace("-", "")
-            doc_name = filings["primaryDocument"][i]
-            filing_url = (
-                f"https://www.sec.gov/Archives/edgar/data/"
-                f"{int(cik)}/{accession}/{doc_name}"
-            )
-            resp = requests.get(filing_url, headers=HEADERS)
-            soup = BeautifulSoup(resp.text, "html.parser")
+    # Convert tables to readable pipe-separated rows before stripping
+    for table in soup.find_all("table"):
+        for row in table.find_all("tr"):
+            cells = [td.get_text(strip=True) for td in row.find_all(["td", "th"])]
+            row_text = " | ".join(c for c in cells if c)
+            if row_text:
+                row.replace_with(row_text + "\n")
 
-            # Convert tables to readable pipe-separated rows before stripping
-            for table in soup.find_all("table"):
-                for row in table.find_all("tr"):
-                    cells = [td.get_text(strip=True) for td in row.find_all(["td", "th"])]
-                    row_text = " | ".join(c for c in cells if c)
-                    if row_text:
-                        row.replace_with(row_text + "\n")
+    clean_text = soup.get_text(separator="\n", strip=True)
 
-            clean_text = soup.get_text(separator="\n", strip=True)
-
-            Path("data").mkdir(exist_ok=True)
-            path = f"data/{ticker.upper()}_{form_type}.txt"
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(clean_text)
-            print(f"Saved {ticker} {form_type} -> {path}")
-            return path
-
-    raise ValueError(f"No {form_type} found for {ticker}")
+    Path("data").mkdir(exist_ok=True)
+    path = f"data/{ticker.upper()}_{filing['form']}.txt"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(clean_text)
+    print(f"Saved {ticker} {filing['form']} -> {path}")
+    return path

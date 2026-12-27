@@ -14,20 +14,27 @@ load_dotenv()
 from openai import AsyncOpenAI
 from ragas.llms import llm_factory
 from ragas.metrics.collections import Faithfulness, ContextPrecision
+from step2_index.indexer import ensure_ticker_indexed
 from step2_index.vectorstore import load_vectorstore
 from step3_rag.rag_chain import build_rag_chain, build_retriever
 
 # =============================================================================
-# RAGAS EVALUATOR — Groq via OpenAI-compatible async client
+# RAGAS EVALUATOR — free model on OpenRouter, via the OpenAI-compatible client
 # =============================================================================
-groq_client = AsyncOpenAI(
-    api_key=os.environ["GROQ_API_KEY"],
-    base_url="https://api.groq.com/openai/v1"
+JUDGE_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+
+judge_client = AsyncOpenAI(
+    api_key=os.environ["OPENROUTER_API_KEY"],
+    base_url="https://openrouter.ai/api/v1",
+    max_retries=6,   # waits and retries when the 20 requests/minute limit is hit
+    timeout=120,
 )
 ragas_llm = llm_factory(
-    "qwen/qwen3.8-27b",
+    JUDGE_MODEL,
     provider="openai",
-    client=groq_client
+    client=judge_client,
+    max_tokens=4096,  # the default of 1024 can cut off the judge's answer
+    extra_body={"reasoning": {"enabled": False}},
 )
 
 faithfulness  = Faithfulness(llm=ragas_llm)
@@ -69,6 +76,7 @@ TEST_SET = [
 # =============================================================================
 async def run_eval_async():
     vs = load_vectorstore()
+    ensure_ticker_indexed(vs, "AAPL")
     results = []
 
     for item in TEST_SET:

@@ -8,13 +8,14 @@ import traceback
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from step1_fetch.edgar_fetcher import extract_ticker_from_text
+from step2_index.indexer import ensure_ticker_indexed
 from step2_index.vectorstore import load_vectorstore
 from step3_rag.rag_chain import build_rag_chain, build_retriever
 
 
 app = FastAPI(
     title="Finance RAG API",
-    description="Query any US public company's 10-K filing via SEC EDGAR",
+    description="Query the latest annual report (10-K or 20-F) of US-listed companies via SEC EDGAR",
     version="1.0"
 )
 
@@ -44,6 +45,7 @@ async def query(request: QueryRequest):
         )
 
     try:
+        ensure_ticker_indexed(vs, ticker)
         retriever = build_retriever(vs, ticker=ticker)
         chain = build_rag_chain(vs, retriever=retriever)
         answer = chain.invoke(request.question)

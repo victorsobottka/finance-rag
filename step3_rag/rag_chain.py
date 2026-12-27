@@ -12,30 +12,54 @@ import sys
 sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
 
 import os
+import re
 
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.runnables import RunnablePassthrough
+from langchain_core.runnables import RunnableLambda, RunnablePassthrough
+from langchain_community.retrievers import BM25Retriever
+from langchain_classic.retrievers import EnsembleRetriever
 from langchain_classic.retrievers.contextual_compression import ContextualCompressionRetriever
 from langchain_classic.retrievers.document_compressors import LLMChainExtractor
 from langfuse.langchain import CallbackHandler
 
 
 RETRIEVER_CONFIG = {
-    "k": 8,
-    "fetch_k": 50,
-    "lambda_mult": 0.5,
+    "k": 12,           # chunks sent to the model
+    "candidates": 50,  # chunks each search proposes before they are merged
 }
 
-def build_retriever(vectorstore, ticker=None, search_type="mmr"):
-    search_kwargs = dict(RETRIEVER_CONFIG)
-    if ticker:
-        search_kwargs["filter"] = {"ticker": ticker}
-    return vectorstore.as_retriever(
-        search_type=search_type,
-        search_kwargs=search_kwargs
-    )
+
+def tokenize(text: str) -> list:
+    """Lowercase words and numbers, keeping figures such as 416,161 or 36.8 whole."""
+    return re.findall(r"[a-z0-9]+(?:[.,][0-9]+)*", text.lower())
+
+
+def build_retriever(vectorstore, ticker=None):
+    """
+    Hybrid search: keywords (BM25) and meaning (embeddings), merged by rank.
+    Keywords find exact terms in financial tables; embeddings find paraphrases.
+    """
+    where = {"ticker": ticker} if ticker else None
+
+    def search(question: str) -> list:
+        stored = vectorstore.get(where=where)
+        if not stored["ids"]:
+            return []
+        keyword = BM25Retriever.from_texts(
+            stored["documents"],
+            metadatas=stored["metadatas"],
+            preprocess_func=tokenize,
+            k=RETRIEVER_CONFIG["candidates"],
+        )
+        meaning = vectorstore.as_retriever(
+            search_kwargs={"k": RETRIEVER_CONFIG["candidates"], "filter": where}
+        )
+        merged = EnsembleRetriever(retrievers=[keyword, meaning], weights=[0.5, 0.5])
+        return merged.invoke(question)[:RETRIEVER_CONFIG["k"]]
+
+    return RunnableLambda(search)
 
 
 # =============================================================================
@@ -104,7 +128,7 @@ STRICT RULES:
 - Never calculate or derive figures — only report numbers explicitly stated in the context
 - If you cannot find the exact figure asked for, say "The exact figure is not in the retrieved context"
 - If the question does not ask for a figure (risks, strategy, business), summarize what the context says about it
-- Always cite the source: [Source N — TICKER 10-K]
+- Always cite the source with its label from the context, for example [Source 2 — TICKER 10-K]
 - Net income and profit are the same — look for "net income" in the context
 - Be precise — never approximate or infer
 

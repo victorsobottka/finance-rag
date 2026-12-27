@@ -10,6 +10,7 @@ langchain-huggingface
 langchain-chroma
 langchain-classic
 langchain-text-splitters
+rank_bm25
 chromadb
 sentence-transformers
 python-dotenv

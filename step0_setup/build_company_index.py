@@ -25,7 +25,7 @@ def build_index():
         name = entry["title"].lower().strip()
 
         ticker_to_cik[ticker] = cik
-        name_to_ticker[name] = ticker
+        name_to_ticker.setdefault(name, ticker)  # keep the main ticker, listed first
 
     index = {
         "ticker_to_cik": ticker_to_cik,
